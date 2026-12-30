@@ -12,11 +12,12 @@ MouseButton1 (quando AimbotOnlyOnFire ativo): Mira assistida
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
-local Settings = {
+local DefaultSettings = {
 -- ESP Geral
 ESPEnabled = true,
 TeamCheck = true,
@@ -93,6 +94,153 @@ SyncInterval = 30
 
 
 }
+
+local function CloneColor3(c)
+return Color3.new(c.R, c.G, c.B)
+end
+
+local function CloneDefaultSettings()
+local copy = {}
+for k, v in pairs(DefaultSettings) do
+if typeof(v) == "Color3" then
+copy[k] = CloneColor3(v)
+else
+copy[k] = v
+end
+end
+return copy
+end
+
+local Settings = CloneDefaultSettings()
+
+-- Sistema de Preferencias (JSON + File API opcional)
+local ConfigFolder = "FxXit"
+local ConfigFile = "FxXit/preferences.json"
+local MemoryConfigJson = nil
+
+local function HasFileAPI()
+return typeof(writefile) == "function"
+and typeof(readfile) == "function"
+and typeof(isfile) == "function"
+end
+
+local function SerializeColor3(c)
+return {
+__type = "Color3",
+r = math.floor((c.R * 255) + 0.5),
+g = math.floor((c.G * 255) + 0.5),
+b = math.floor((c.B * 255) + 0.5)
+}
+end
+
+local function DeserializeColor3(tbl, fallback)
+if type(tbl) == "table" and tbl.__type == "Color3" then
+return Color3.fromRGB(
+math.clamp(tonumber(tbl.r) or 255, 0, 255),
+math.clamp(tonumber(tbl.g) or 255, 0, 255),
+math.clamp(tonumber(tbl.b) or 255, 0, 255)
+)
+end
+return fallback
+end
+
+local function ExportPreferencesJson()
+local payload = {}
+for k, v in pairs(DefaultSettings) do
+local current = Settings[k]
+if typeof(v) == "Color3" then
+payload[k] = SerializeColor3(typeof(current) == "Color3" and current or v)
+else
+payload[k] = current ~= nil and current or v
+end
+end
+return HttpService:JSONEncode(payload)
+end
+
+local function ApplyPreferencesTable(tbl)
+if type(tbl) ~= "table" then return false end
+for k, defaultVal in pairs(DefaultSettings) do
+local incoming = tbl[k]
+if incoming ~= nil then
+if typeof(defaultVal) == "Color3" then
+Settings[k] = DeserializeColor3(incoming, CloneColor3(defaultVal))
+elseif type(defaultVal) == "boolean" and type(incoming) == "boolean" then
+Settings[k] = incoming
+elseif type(defaultVal) == "number" and type(incoming) == "number" then
+Settings[k] = incoming
+elseif type(defaultVal) == "string" and type(incoming) == "string" then
+Settings[k] = incoming
+end
+end
+end
+return true
+end
+
+local function SavePreferences()
+local okEncode, encoded = pcall(ExportPreferencesJson)
+if not okEncode or not encoded then
+warn("[FxXit] Falha ao serializar preferências.")
+return false
+end
+
+MemoryConfigJson = encoded
+
+if HasFileAPI() then
+	if typeof(makefolder) == "function" then
+		pcall(makefolder, ConfigFolder)
+	end
+	local okWrite, err = pcall(writefile, ConfigFile, encoded)
+	if not okWrite then
+		warn("[FxXit] Falha ao salvar em arquivo:", err)
+		return false
+	end
+end
+return true
+
+
+end
+
+local function LoadPreferences()
+local rawJson = nil
+
+if HasFileAPI() then
+	local okExists, exists = pcall(isfile, ConfigFile)
+	if okExists and exists then
+		local okRead, content = pcall(readfile, ConfigFile)
+		if okRead and type(content) == "string" and content ~= "" then
+			rawJson = content
+		end
+	end
+end
+
+if not rawJson then
+	rawJson = MemoryConfigJson
+end
+
+if not rawJson then
+	return false
+end
+
+local okDecode, decoded = pcall(function()
+	return HttpService:JSONDecode(rawJson)
+end)
+if not okDecode or type(decoded) ~= "table" then
+	warn("[FxXit] Preferências corrompidas; ignorando.")
+	return false
+end
+
+return ApplyPreferencesTable(decoded)
+
+
+end
+
+local function ResetPreferences()
+Settings = CloneDefaultSettings()
+SavePreferences()
+end
+
+-- Carrega preferências salvas antes de iniciar os desenhos/UI
+LoadPreferences()
 
 local ESPCache = {}
 local FriendCache = {}
@@ -1029,6 +1177,26 @@ do
 end
 
 do
+	local PrefSec = Tabs.Config:AddSection("Preferências")
+	PrefSec:AddButton({
+		Title = "Salvar Preferências",
+		Callback = function()
+			SavePreferences()
+		end
+	})
+	PrefSec:AddButton({
+		Title = "Carregar Preferências",
+		Callback = function()
+			LoadPreferences()
+		end
+	})
+	PrefSec:AddButton({
+		Title = "Resetar Padrões",
+		Callback = function()
+			ResetPreferences()
+		end
+	})
+
 	local CfgSec = Tabs.Config:AddSection("Sistema")
 	CfgSec:AddButton({
 		Title = "Sincronizar Jogadores Agora",
